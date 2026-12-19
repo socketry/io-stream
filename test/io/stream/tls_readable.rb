@@ -78,7 +78,34 @@ describe IO::Stream::Buffered do
 		
 		expect do
 			client.peek_partial(1)
-		end.to raise_exception(OpenSSL::SSL::SSLError)
+		end.to raise_exception(IO::Stream::ConnectionResetError)
+	end
+	
+	it "preserves other TLS errors" do
+		io = Object.new
+		def io.read_nonblock(...)
+			raise OpenSSL::SSL::SSLError, "TLS protocol error"
+		end
+		
+		stream = IO::Stream::Buffered.new(io)
+		
+		expect do
+			stream.peek_partial(1)
+		end.to raise_exception(OpenSSL::SSL::SSLError, message: be == "TLS protocol error")
+	end
+	
+	it "preserves other TLS errors when reading" do
+		# A TLS error other than an unexpected end of file must not be mistaken for the end of the stream, which would silently truncate the data:
+		io = Object.new
+		def io.read_nonblock(...)
+			raise OpenSSL::SSL::SSLError, "SSL_read: decryption failed or bad record mac"
+		end
+		
+		stream = IO::Stream::Buffered.new(io)
+		
+		expect do
+			stream.read_partial(1)
+		end.to raise_exception(OpenSSL::SSL::SSLError, message: be =~ /bad record mac/)
 	end
 	
 	it "reports when reading an open TLS connection would block" do
