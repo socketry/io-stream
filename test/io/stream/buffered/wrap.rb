@@ -118,5 +118,19 @@ describe IO::Stream::Buffered do
 			
 			expect{stream.read_partial}.to raise_exception(IO::Stream::ConnectionResetError)
 		end
+		
+		it "raises a connection reset error when the connection is reset" do
+			io = ScriptedIO.new(Errno::ECONNRESET.new)
+			stream = subject.new(io)
+			
+			expect{stream.read_partial}.to raise_exception(IO::Stream::ConnectionResetError)
+		end
+		
+		it "raises IOError when the underlying descriptor is closed" do
+			io = ScriptedIO.new(Errno::EBADF.new)
+			stream = subject.new(io)
+			
+			expect{stream.read_partial}.to raise_exception(IOError, message: be == "stream closed")
+		end
 	end
 end
