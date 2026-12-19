@@ -1,6 +1,6 @@
 # Releases
 
-## Unreleased
+## v0.15.0
 
   - `IO::Stream::Readable#gets` never returns more than `limit` bytes, matching `IO#gets`: a multi-byte separator such as CRLF which straddles the limit is no longer included, a line without a separator is returned as soon as `limit` bytes are buffered, and a negative limit means no limit.
   - `IO::Stream::Readable#read_until` and `#discard_until` count a multi-byte pattern which straddles the limit against it, as documented.

@@ -22,6 +22,11 @@ Please see the [project documentation](https://socketry.github.io/io-stream/) fo
 
 Please see the [project releases](https://socketry.github.io/io-stream/releases/index) for all releases.
 
+### v0.15.0
+
+  - `IO::Stream::Readable#gets` never returns more than `limit` bytes, matching `IO#gets`: a multi-byte separator such as CRLF which straddles the limit is no longer included, a line without a separator is returned as soon as `limit` bytes are buffered, and a negative limit means no limit.
+  - `IO::Stream::Readable#read_until` and `#discard_until` count a multi-byte pattern which straddles the limit against it, as documented.
+
 ### v0.14.0
 
   - Add `IO::Stream::Readable#peek_partial` to peek through layered transports without blocking or consuming application data.
@@ -62,12 +67,6 @@ Please see the [project releases](https://socketry.github.io/io-stream/releases/
 
   - On Ruby v3.3+, use `IO#write` directly instead of `IO#write_nonblock`, for better performance.
   - Introduce support for `Readable#discard_until` method to discard data until a specific pattern is found.
-
-### v0.7.0
-
-  - Split stream functionality into separate `Readable` and `Writable` modules for better modularity and composition.
-  - Remove unused timeout shim functionality.
-  - 100% documentation coverage.
 
 ## See Also
 
