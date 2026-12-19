@@ -128,4 +128,86 @@ describe IO::Stream::Duplex do
 			end
 		end
 	end
+	
+	# An endpoint which can only be closed as a whole, unlike an IO which also has `close_read` and `close_write`:
+	class Endpoint
+		def initialize
+			@closed = false
+		end
+		
+		def close
+			@closed = true
+		end
+		
+		def closed?
+			@closed
+		end
+	end
+	
+	with "#to_io" do
+		it "returns the input endpoint" do
+			pipes = make_pipes
+			
+			begin
+				stream = subject.new(pipes[:client_input], pipes[:client_output])
+				
+				expect(stream.to_io).to be_equal(pipes[:client_input])
+			ensure
+				pipes.each_value(&:close)
+			end
+		end
+	end
+	
+	with "endpoints without close_read and close_write" do
+		it "closes the input endpoint for close_read" do
+			input, output = Endpoint.new, Endpoint.new
+			stream = subject.new(input, output)
+			
+			stream.close_read
+			
+			expect(input).to be(:closed?)
+			expect(output).not.to be(:closed?)
+		end
+		
+		it "closes the output endpoint for close_write" do
+			input, output = Endpoint.new, Endpoint.new
+			stream = subject.new(input, output)
+			
+			stream.close_write
+			
+			expect(output).to be(:closed?)
+			expect(input).not.to be(:closed?)
+		end
+	end
+	
+	with "#readable?" do
+		it "delegates to the input endpoint" do
+			pipes = make_pipes
+			
+			begin
+				stream = subject.new(pipes[:client_input], pipes[:client_output])
+				
+				expect(stream.readable?).to be == pipes[:client_input].readable?
+			ensure
+				pipes.each_value(&:close)
+			end
+		end
+	end
+	
+	with "#wait_readable and #wait_writable" do
+		it "waits on the corresponding endpoint" do
+			pipes = make_pipes
+			
+			begin
+				stream = subject.new(pipes[:client_input], pipes[:client_output])
+				
+				pipes[:server_output].write("x")
+				
+				expect(stream.wait_readable(1)).to be_truthy
+				expect(stream.wait_writable(1)).to be_truthy
+			ensure
+				pipes.each_value(&:close)
+			end
+		end
+	end
 end
