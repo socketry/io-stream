@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+  - `IO::Stream::Buffered` raises `IO::Stream::ConnectionResetError` for an abrupt TLS close (an unexpected end of file) when peeking, as it already did when reading. `#peek_partial` previously raised `OpenSSL::SSL::SSLError`.
+  - `IO::Stream::Buffered` re-raises other TLS errors when reading, such as a failed integrity check. Previously they were swallowed and treated as the end of the stream, silently truncating the data.
   - `IO::Stream::Readable#gets` never returns more than `limit` bytes, matching `IO#gets`: a multi-byte separator such as CRLF which straddles the limit is no longer included, a line without a separator is returned as soon as `limit` bytes are buffered, and a negative limit means no limit.
   - `IO::Stream::Readable#read_until` and `#discard_until` count a multi-byte pattern which straddles the limit against it, as documented.
 
