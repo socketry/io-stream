@@ -70,7 +70,7 @@ stream.close  # Flushes any remaining data
 Best for: Bulk data transfer, file processing, log writing.
 
 ~~~ ruby
-require 'io/stream'
+require "io/stream"
 
 # Default behavior - automatic flush at 64KB
 stream = IO::Stream::Buffered.open("large_file.dat", "w")
@@ -93,8 +93,8 @@ stream.close  # Final flush on close
 Best for: Request/response protocols, transaction processing, structured logging.
 
 ~~~ ruby
-require 'io/stream'
-require 'socket'
+require "io/stream"
+require "socket"
 
 socket = TCPSocket.new("example.com", 80)
 stream = IO::Stream(socket)
@@ -120,7 +120,7 @@ stream.flush  # Send request as one operation
 Best for: Chat applications, streaming responses, real-time dashboards.
 
 ~~~ ruby
-require 'io/stream'
+require "io/stream"
 
 # Use smaller buffer for more frequent automatic flushes
 stream = IO::Stream::Buffered.new(
@@ -143,7 +143,7 @@ stream.flush  # Ensure immediate delivery
 Best for: Streaming data, progress updates, monitoring
 
 ~~~ ruby
-require 'io/stream'
+require "io/stream"
 
 stream = IO::Stream::Buffered.open("stream.log", "w")
 last_flush = Time.now
@@ -169,7 +169,7 @@ end
 Best for: interactive protocols, terminal applications, chat servers.
 
 ~~~ ruby
-require 'io/stream'
+require "io/stream"
 
 stream = IO::Stream::Buffered.new(socket, minimum_write_size: 1024)
 

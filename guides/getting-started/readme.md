@@ -34,14 +34,14 @@ The stream maintains separate buffers for reading and writing:
 You can wrap any IO-like object using {IO::Stream}:
 
 ~~~ ruby
-require 'io/stream'
+require "io/stream"
 
 # Wrap a file
 file = File.open("data.txt", "w+")
 stream = IO::Stream(file)
 
 # Wrap a socket
-require 'socket'
+require "socket"
 socket = TCPSocket.new("example.com", 80)
 stream = IO::Stream(socket)
 ~~~
@@ -51,7 +51,7 @@ stream = IO::Stream(socket)
 You can also open files directly as buffered streams:
 
 ~~~ ruby
-require 'io/stream'
+require "io/stream"
 
 # Open a file for reading
 stream = IO::Stream::Buffered.open("data.txt", "r")
@@ -70,7 +70,7 @@ end
 The {IO::Stream::Readable} module provides various methods for reading:
 
 ~~~ ruby
-require 'io/stream'
+require "io/stream"
 
 IO::Stream::Buffered.open("data.txt", "r") do |stream|
 	# Read entire stream
@@ -97,7 +97,7 @@ end
 The {IO::Stream::Writable} module provides methods for writing:
 
 ~~~ ruby
-require 'io/stream'
+require "io/stream"
 
 IO::Stream::Buffered.open("output.txt", "w") do |stream|
 	# Write data (buffered)
