@@ -211,7 +211,8 @@ module IO::Stream
 		# @returns [String | Nil] The contents of the stream up until the pattern, or nil if the pattern was not found. 
 		def read_until(pattern, offset = 0, limit: nil, chomp: true)
 			if index = index_of(pattern, offset, limit)
-				return nil if limit and index >= limit
+				# The limit includes the pattern, which may straddle it:
+				return nil if limit and index + pattern.bytesize > limit
 				
 				@read_buffer.freeze
 				matched = @read_buffer.byteslice(0, index+(chomp ? 0 : pattern.bytesize))
@@ -230,7 +231,8 @@ module IO::Stream
 			if index = index_of(pattern, offset, limit, true)
 				@read_buffer.freeze
 				
-				if limit and index >= limit
+				# The limit includes the pattern, which may straddle it:
+				if limit and index + pattern.bytesize > limit
 					@read_buffer = @read_buffer.byteslice(limit, @read_buffer.bytesize)
 					
 					return nil
@@ -317,28 +319,30 @@ module IO::Stream
 				separator = $/
 			end
 			
+			# Like IO#gets, a negative limit means no limit:
+			limit = nil if limit and limit < 0
+			
 			# We don't want to split in the middle of the separator, so we subtract the size of the separator from the start of the search:
 			split_offset = separator.bytesize - 1
 			
 			offset = 0
 			
 			until index = @read_buffer.index(separator, offset)
-				offset = @read_buffer.bytesize - split_offset
-				offset = 0 if offset < 0
-				
-				# If a limit was given, and the offset is beyond the limit, we should return up to the limit:
-				if limit and offset >= limit
+				# If a limit was given, and it has been reached without finding the separator, we should return up to the limit:
+				if limit and @read_buffer.bytesize >= limit
 					# As we didn't find the separator, there is nothing to chomp either.
 					return consume_read_buffer(limit)
 				end
+				
+				offset = @read_buffer.bytesize - split_offset
+				offset = 0 if offset < 0
 				
 				# If we can't read any more data, we should return what we have:
 				return consume_read_buffer unless fill_read_buffer
 			end
 			
-			# If the index of the separator was beyond the limit:
-			if limit and index >= limit
-				# Return up to the limit:
+			# If the separator ends beyond the limit, return up to the limit, as IO#gets does:
+			if limit and index + separator.bytesize > limit
 				return consume_read_buffer(limit)
 			end
 			

@@ -1,5 +1,10 @@
 # Releases
 
+## Unreleased
+
+  - `IO::Stream::Readable#gets` never returns more than `limit` bytes, matching `IO#gets`: a multi-byte separator such as CRLF which straddles the limit is no longer included, a line without a separator is returned as soon as `limit` bytes are buffered, and a negative limit means no limit.
+  - `IO::Stream::Readable#read_until` and `#discard_until` count a multi-byte pattern which straddles the limit against it, as documented.
+
 ## v0.14.0
 
   - Add `IO::Stream::Readable#peek_partial` to peek through layered transports without blocking or consuming application data.

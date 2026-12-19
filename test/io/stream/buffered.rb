@@ -453,6 +453,15 @@ AUnidirectionalStream = Sus::Shared("a unidirectional stream") do
 			expect(client.read_until("\n", limit: nil)).to be == "world"
 		end
 		
+		it "counts a multi-byte pattern which straddles the limit" do
+			server.write("hello\r\nworld\r\n")
+			server.close
+			
+			# The limit includes the pattern, so "hello\r\n" needs at least 7 bytes:
+			expect(client.read_until("\r\n", limit: 6)).to be_nil
+			expect(client.read_until("\r\n", limit: 7)).to be == "hello"
+		end
+		
 		with "1-byte block size" do
 			it "can read a line with a multi-byte pattern" do
 				server.write("hello\nworld\n")
@@ -486,6 +495,60 @@ AUnidirectionalStream = Sus::Shared("a unidirectional stream") do
 			expect(client.gets(5)).to be == "o\n"
 			expect(client.gets(6)).to be == "world\n"
 			expect(client.gets).to be == "remainder"
+		end
+		
+		# These match IO#gets: the result is never longer than the limit, even when a multi-byte separator straddles it.
+		it "does not return a separator which straddles the limit" do
+			server.write("abc\r\ndef\r\n")
+			server.close
+			
+			expect(client.gets("\r\n", 4)).to be == "abc\r"
+			expect(client.gets("\r\n", 4)).to be == "\ndef"
+			expect(client.gets("\r\n", 4)).to be == "\r\n"
+		end
+		
+		it "returns a separator which ends exactly at the limit" do
+			server.write("abc\r\n")
+			server.close
+			
+			expect(client.gets("\r\n", 5)).to be == "abc\r\n"
+		end
+		
+		it "does not chomp a separator which straddles the limit" do
+			server.write("abc\r\n")
+			server.close
+			
+			expect(client.gets("\r\n", 4, chomp: true)).to be == "abc\r"
+		end
+		
+		it "returns up to the limit as soon as it is buffered without a separator" do
+			server.write("abcd")
+			server.flush
+			
+			# The stream stays open, so this would block if the limit were not checked until more data arrived:
+			client.io.timeout = 1
+			
+			expect(client.gets("\r\n", 4)).to be == "abcd"
+		end
+		
+		it "treats a negative limit as no limit" do
+			server.write("abcdef\r\n")
+			server.close
+			
+			expect(client.gets("\r\n", -1)).to be == "abcdef\r\n"
+		end
+		
+		with "1-byte block size" do
+			it "does not return a separator which straddles the limit" do
+				server.write("abc\r\ndef\r\n")
+				server.close
+				
+				client.block_size = 1
+				
+				expect(client.gets("\r\n", 4)).to be == "abc\r"
+				expect(client.gets("\r\n", 4)).to be == "\ndef"
+				expect(client.gets("\r\n", 4)).to be == "\r\n"
+			end
 		end
 	end
 	
@@ -894,6 +957,15 @@ AUnidirectionalStream = Sus::Shared("a unidirectional stream") do
 			# Use peek to verify final buffer state
 			expect(client.peek).to be == "world\n"
 			expect(client.read).to be == "world\n"
+		end
+		
+		it "counts a multi-byte pattern which straddles the limit" do
+			server.write("abc\r\ndef")
+			server.close
+			
+			# The limit includes the pattern, so "abc\r\n" needs at least 5 bytes; with 4, only 4 bytes are discarded:
+			expect(client.discard_until("\r\n", limit: 4)).to be_nil
+			expect(client.peek).to be == "\ndef"
 		end
 		
 		it "handles patterns spanning buffer boundaries" do
