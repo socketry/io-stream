@@ -1,6 +1,6 @@
 # Releases
 
-## Unreleased
+## v0.15.0
 
   - `IO::Stream::Buffered` raises `IO::Stream::ConnectionResetError` for an abrupt TLS close (an unexpected end of file) when peeking, as it already did when reading. `#peek_partial` previously raised `OpenSSL::SSL::SSLError`.
   - `IO::Stream::Buffered` re-raises other TLS errors when reading, such as a failed integrity check. Previously they were swallowed and treated as the end of the stream, silently truncating the data.
