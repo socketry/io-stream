@@ -81,4 +81,43 @@ describe IO::Stream::Readable do
 			expect(client).to be(:readable?)
 		end
 	end
+	
+	with "without Writable" do
+		let(:reader_class) do
+			Class.new do
+				include IO::Stream::Readable
+				
+				def initialize(chunks, ...)
+					super(...)
+					
+					@chunks = chunks
+				end
+				
+				private def sysread(size, buffer)
+					if chunk = @chunks.shift
+						buffer.replace(chunk)
+					end
+				end
+			end
+		end
+		
+		it "can read without a write side" do
+			reader = reader_class.new(["Hello ", "World"])
+			
+			expect(reader.read).to be == "Hello World"
+		end
+		
+		it "flushes before reading if it defines its own flush" do
+			reader = Class.new(reader_class) do
+				attr :flushes
+				
+				def flush
+					@flushes = (@flushes || 0) + 1
+				end
+			end.new(["Hello"])
+			
+			expect(reader.read(5)).to be == "Hello"
+			expect(reader.flushes).to be == 1
+		end
+	end
 end

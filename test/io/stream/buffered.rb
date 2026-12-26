@@ -5,6 +5,7 @@
 
 require "io/stream/buffered"
 require "tempfile"
+require "timeout"
 
 require "sus/fixtures/async/reactor_context"
 require "sus/fixtures/openssl/verified_certificate_context"
@@ -1032,6 +1033,253 @@ ABidirectionalStream = Sus::Shared("a bidirectional stream") do
 			
 			expect(server.read).to be == "Goodbye World!"
 			expect(server.eof?).to be_truthy
+		end
+	end
+	
+	with "reading while writing" do
+		include Sus::Fixtures::Async::ReactorContext
+		
+		def timeout
+			10
+		end
+		
+		# Write `size` bytes to `stream` in chunks, while concurrently reading `size` bytes from it.
+		def transfer(stream, size, chunk_size: 1024*64)
+			writer = Async do
+				chunk = "x" * chunk_size
+				written = 0
+				
+				while written < size
+					stream.write(chunk)
+					written += chunk.bytesize
+				end
+				
+				stream.flush
+			end
+			
+			received = 0
+			
+			while received < size
+				received += stream.read_partial.bytesize
+			end
+			
+			writer.wait
+			
+			return received
+		end
+		
+		it "can transfer a large amount of data in both directions at once" do
+			chunk_size = 1024*100
+			size = chunk_size * 320
+			
+			tasks = [client, server].map do |stream|
+				# Some writes drain the buffer, and others leave it partly full for a read to flush:
+				stream.minimum_write_size = 1024*256
+				
+				Async {transfer(stream, size, chunk_size: chunk_size)}
+			end
+			
+			expect(tasks.map(&:wait)).to be == [size, size]
+		end
+		
+		it "flushes buffered output before reading" do
+			client.write("ping")
+			
+			responder = Async do
+				expect(server.read(4)).to be == "ping"
+				server.write("pong")
+				server.flush
+			end
+			
+			# Nothing else flushes the client, so this would wait forever unless the read flushed "ping":
+			expect(client.read(4)).to be == "pong"
+			
+			responder.wait
+		end
+		
+		it "can read while another task's write is blocked" do
+			writing = client.instance_variable_get(:@writing)
+			
+			# Write more than the transport can buffer, so the write blocks until the server reads:
+			writer = Async do
+				client.write("x" * 1024*1024*64, flush: true)
+			end
+			
+			# The writer is blocked in `drain`, holding the write lock:
+			expect(writer).to be(:running?)
+			expect(writing).to be(:locked?)
+			
+			server.write("Hello World!")
+			server.flush
+			
+			expect(client.read(12)).to be == "Hello World!"
+			expect(writing).to be(:locked?)
+		ensure
+			writer&.stop
+		end
+		
+		it "does not flush a later write early after reading while a flush was blocked" do
+			size = 1024*1024*64
+			client.minimum_write_size = size * 2
+			client.write("x" * size)
+			
+			# Flush more than the transport can buffer, so the flush blocks until the server reads:
+			writer = Async{client.flush}
+			expect(client.instance_variable_get(:@writing)).to be(:locked?)
+			
+			server.write("Hello World!")
+			server.flush
+			
+			# The read asks the blocked flush to flush for it:
+			expect(client.read(12)).to be == "Hello World!"
+			
+			expect(server.read(size).bytesize).to be == size
+			writer.wait
+			
+			# That request was satisfied by the flush, so this small write stays buffered:
+			client.write("Hello")
+			expect(client.instance_variable_get(:@write_buffer)).to be == "Hello"
+		ensure
+			writer&.stop
+		end
+		
+		it "clears a flush request made while draining, as the drain sends the requester's data" do
+			client.write("Hello")
+			
+			# A reader asks for a flush while the buffer is being drained:
+			client.instance_variable_set(:@flush_pending, true)
+			client.send(:drain, client.instance_variable_get(:@write_buffer))
+			
+			expect(client.instance_variable_get(:@flush_pending)).to be == false
+			expect(server.read(5)).to be == "Hello"
+		end
+		
+		it "does not leave the write lock held if interrupted when flushing for a read" do
+			interrupt = Class.new(StandardError)
+			
+			# Deliver an interrupt as soon as the lock is taken, as `Thread#raise` or `Timeout.timeout` could:
+			writing = Class.new(Thread::Mutex) do
+				define_method(:try_lock) do
+					super().tap{|locked| Thread.current.raise(interrupt) if locked}
+				end
+			end.new
+			
+			client.instance_variable_set(:@writing, writing)
+			client.write("Hello")
+			
+			expect{client.read(5)}.to raise_exception(interrupt)
+			expect(writing).not.to be(:locked?)
+			
+			# The buffered data is still sent by the next flush:
+			client.instance_variable_set(:@writing, Thread::Mutex.new)
+			client.flush
+			expect(server.read(5)).to be == "Hello"
+		end
+	end
+	
+	with "reading while another thread writes" do
+		let(:gate) {Thread::Queue.new}
+		
+		# A string which can't be appended until the gate opens, so a thread writing it holds the write lock without draining, as if it had been descheduled there. Optionally, appending it then fails.
+		def gated_string(value, error = nil)
+			gate = self.gate
+			
+			Class.new(String) do
+				define_method(:encoding) do
+					gate.pop
+					raise error if error
+					
+					super()
+				end
+			end.new(value)
+		end
+		
+		def eventually
+			500.times do
+				return true if yield
+				sleep(0.01)
+			end
+			
+			return false
+		end
+		
+		# Buffer a request, start another thread writing `string`, and read the response while that thread holds the write lock.
+		def request_while_writing(string)
+			client.write("ping")
+			
+			writer = Thread.new do
+				Thread.current.report_on_exception = false
+				client.write(string)
+			end
+			
+			expect(eventually{client.instance_variable_get(:@writing).locked?}).to be == true
+			
+			responder = Thread.new do
+				request = server.read(4)
+				server.write("pong")
+				server.flush
+				
+				request
+			end
+			
+			reader = Thread.new{client.read(4)}
+			
+			# The read can't flush while the writer holds the lock, so it asks the writer to flush for it:
+			expect(eventually{client.instance_variable_get(:@flush_pending)}).to be == true
+			
+			# The writer's write is smaller than the minimum write size, so it wouldn't flush otherwise:
+			gate.push(true)
+			
+			expect(reader.join(5)&.value).to be == "pong"
+			expect(responder.join(5)&.value).to be == "ping"
+			
+			return writer
+		ensure
+			gate.push(true)
+			reader&.kill
+			responder&.kill
+		end
+		
+		it "flushes buffered output which another thread is not going to flush" do
+			writer = request_while_writing(gated_string("!"))
+			
+			expect(writer.join(5)&.value).to be == 1
+		end
+		
+		it "flushes buffered output if another thread's write fails" do
+			writer = request_while_writing(gated_string("!", ArgumentError))
+			
+			expect{writer.join(5)}.to raise_exception(ArgumentError)
+		end
+		
+		it "raises the writer's own error if flushing for the reader also fails" do
+			client.write("ping")
+			
+			writer = Thread.new do
+				Thread.current.report_on_exception = false
+				client.write(gated_string("!", ArgumentError))
+			end
+			
+			expect(eventually{client.instance_variable_get(:@writing).locked?}).to be == true
+			
+			reader = Thread.new do
+				Thread.current.report_on_exception = false
+				client.read(4)
+			end
+			
+			expect(eventually{client.instance_variable_get(:@flush_pending)}).to be == true
+			
+			# Flushing "ping" for the reader now fails too:
+			client.define_singleton_method(:syswrite) do |buffer|
+				raise Errno::EPIPE
+			end
+			
+			gate.push(true)
+			
+			expect{writer.join(5)}.to raise_exception(ArgumentError)
+		ensure
+			gate.push(true)
+			reader&.kill
 		end
 	end
 end
