@@ -420,7 +420,15 @@ module IO::Stream
 			end
 			
 			# This effectively ties the input and output stream together.
-			self.flush
+			# Flush pending output without waiting for a write in progress, which
+			# flushes it instead. A writer blocked in `drain` holds `@writing`, and
+			# waiting for it here would stop this stream reading while its own
+			# write is blocked, and deadlock a peer doing the same.
+			if respond_to?(:flush_unless_writing, true)
+				self.flush_unless_writing
+			elsif respond_to?(:flush)
+				self.flush
+			end
 			
 			if @read_buffer.empty?
 				if sysread(size, @read_buffer)

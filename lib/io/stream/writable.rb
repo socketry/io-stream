@@ -17,6 +17,13 @@ module IO::Stream
 			write: true,
 			puts: true,
 			flush: true,
+			# These take `@writing` themselves, or only try to, and may be called concurrently with reads and writes:
+			synchronize_writing: true,
+			flush_unless_writing: true,
+			flush_pending: true,
+			# These are only called while holding `@writing`, so only one task is ever writing to the underlying IO:
+			drain: :writable,
+			syswrite: :writable,
 		}.freeze
 		
 		# Check if a method is async-safe.
@@ -34,6 +41,9 @@ module IO::Stream
 			@write_buffer = StringBuffer.new
 			@minimum_write_size = minimum_write_size
 			
+			# Set by a reader which wanted to flush while `@writing` was held:
+			@flush_pending = false
+			
 			super(**, &block) if defined?(super)
 		end
 		
@@ -43,7 +53,7 @@ module IO::Stream
 		def flush
 			return if @write_buffer.empty?
 			
-			@writing.synchronize do
+			synchronize_writing do
 				self.drain(@write_buffer)
 			end
 		end
@@ -53,7 +63,7 @@ module IO::Stream
 		# @parameter string [String] the string to write to the buffer.
 		# @returns [Integer] the number of bytes appended to the buffer.
 		def write(string, flush: false)
-			@writing.synchronize do
+			synchronize_writing do
 				@write_buffer << string
 				
 				flush |= (@write_buffer.bytesize >= @minimum_write_size)
@@ -80,7 +90,7 @@ module IO::Stream
 		def puts(*arguments, separator: $/)
 			return if arguments.empty?
 			
-			@writing.synchronize do
+			synchronize_writing do
 				arguments.each do |argument|
 					@write_buffer << argument << separator
 				end
@@ -94,12 +104,66 @@ module IO::Stream
 			flush
 		end
 		
+		# Hold `@writing` while yielding, and then flush the buffer if a reader asked for that while we held it, even if we failed.
+		private def synchronize_writing(&)
+			@writing.synchronize(&)
+		rescue Exception => error # rubocop:disable Lint/RescueException
+			raise
+		ensure
+			if @flush_pending
+				if error
+					# Flush for the reader, but don't replace our own error with a failure to do so. The reader's data is lost with ours, as when a drain fails:
+					begin
+						flush_pending
+					rescue StandardError
+						# Ignored, as we are already raising.
+					end
+				else
+					flush_pending
+				end
+			end
+		end
+		
+		# Flush buffered data to the stream, without waiting for a write in progress.
+		#
+		# A writer blocked in {drain} holds `@writing`, and waiting for it here would stop this stream reading while its own write is blocked, and deadlock a peer doing the same. So if `@writing` is held, ask its holder to flush instead: {drain} sends the whole buffer and clears the request, and {synchronize_writing} checks for a request after releasing the lock, in case its holder was appending rather than draining.
+		private def flush_unless_writing
+			return if @write_buffer.empty?
+			
+			@flush_pending = true
+			flush_pending
+		end
+		
+		# Flush the buffer if a flush is pending, unless `@writing` is held, in which case its holder will flush it after releasing it.
+		private def flush_pending
+			while @flush_pending
+				locked = false
+				
+				begin
+					# Defer interrupts until `locked` is set, so one can't leave the lock held:
+					Thread.handle_interrupt(Object => :never) do
+						locked = @writing.try_lock
+					end
+					
+					return unless locked
+					
+					@flush_pending = false
+					self.drain(@write_buffer) unless @write_buffer.empty?
+				ensure
+					@writing.unlock if locked
+				end
+			end
+		end
+		
 		private def drain(buffer)
 			begin
 				syswrite(buffer)
 			ensure
 				# If the write operation fails, we still need to clear this buffer, and the data is essentially lost.
 				buffer.clear
+				
+				# Anyone who asked for a flush while we held `@writing` had their data in this buffer:
+				@flush_pending = false
 			end
 		end
 	end

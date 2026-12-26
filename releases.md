@@ -1,5 +1,11 @@
 # Releases
 
+## Unreleased
+
+  - `IO::Stream::Readable` no longer waits for another task's write when it flushes buffered output before reading. A read waited for any write in progress, so a stream couldn't read while another task's write to it was blocked, and two peers each writing and reading in separate tasks could deadlock. If another task or thread is writing, it now flushes the buffer for the read instead. When nothing else is writing, a read still flushes buffered output itself, which can block until the peer reads, as for `IO`.
+  - `IO::Stream::Readable` can be used without `IO::Stream::Writable`.
+  - A read calls `#flush` only on a stream which doesn't include `IO::Stream::Writable`, so a subclass's own `#flush` is no longer called before reading.
+
 ## v0.15.0
 
   - `IO::Stream::Buffered` raises `IO::Stream::ConnectionResetError` for an abrupt TLS close (an unexpected end of file) when peeking, as it already did when reading. `#peek_partial` previously raised `OpenSSL::SSL::SSLError`.
